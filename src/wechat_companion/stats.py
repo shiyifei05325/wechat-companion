@@ -18,6 +18,7 @@ _lock = threading.Lock()
 # 统计保留期（天）：超过该天数的事件在启动时清理；0 表示永久保留
 RETENTION_DAYS = 30
 _pruned = False
+_inited = False
 
 
 def _connect():
@@ -31,6 +32,10 @@ def _connect():
 
 
 def init_db():
+    # 建表只需成功执行一次；此后 record_* 不再重复开连接建表，减少每事件开销
+    global _inited
+    if _inited:
+        return
     with _lock, _connect() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS events(
@@ -41,6 +46,7 @@ def init_db():
                 text_len INTEGER DEFAULT 0
             )"""
         )
+    _inited = True
     _prune_once()
 
 

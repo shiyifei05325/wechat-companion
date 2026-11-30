@@ -95,12 +95,12 @@ def open_chat_by_wxid(hwnd: int, wxid: str, dry: bool = False):
         logger.info("[演练] 粘贴搜索微信号 %s", wxid)
 
     # 3) 点击联系人第一行
-    img, origin = winm.grab(hwnd)
+    origin = winm.get_rect(hwnd)[:2]
     _click(origin, layout.search_result_row, dry)
     time.sleep(1.2)
 
     # 4) 点击消息区空白处，确保搜索下拉框关闭
-    img, origin = winm.grab(hwnd)
+    origin = winm.get_rect(hwnd)[:2]
     _click(origin, (700, 500), dry)
     time.sleep(0.6)
 
@@ -226,7 +226,8 @@ def read_message_at(hwnd: int, point: Tuple[int, int], dry: bool = False,
     """
     if not winm.force_foreground(hwnd):
         return ""
-    _img, origin = winm.grab(hwnd)
+    # 只需窗口左上角把相对坐标换算成屏幕坐标，用 get_rect 即可，避免整窗抓屏
+    origin = winm.get_rect(hwnd)[:2]
 
     old_clip = ""
     if not dry:
@@ -361,7 +362,8 @@ def send_message(hwnd: int, layout, text: str, dry: bool = False) -> bool:
         logger.warning("无法把微信置前，发送取消")
         return False
 
-    _img, origin = winm.grab(hwnd)
+    # 只需窗口左上角换算点击坐标，用 get_rect 即可，避免整窗抓屏
+    origin = winm.get_rect(hwnd)[:2]
     _click(origin, layout.input_click, dry)
     time.sleep(0.4)
 
@@ -400,41 +402,38 @@ def send_message(hwnd: int, layout, text: str, dry: bool = False) -> bool:
     pyautogui.hotkey("ctrl", "v")
     time.sleep(0.3)
 
-    before_img, _ = winm.grab(hwnd)
-    before_sig = detect.area_signature(before_img, layout.message_area)
-
     # 4) 依次尝试三种发送方式（事件轮询确认，成功即返回，避免重复发送）
     pyautogui.press("enter")
-    if _wait_send_result(hwnd, layout, before_sig):
+    if _wait_send_result(hwnd, layout):
         return True
 
     pyautogui.hotkey("ctrl", "enter")
-    if _wait_send_result(hwnd, layout, before_sig):
+    if _wait_send_result(hwnd, layout):
         return True
 
     logger.info("快捷键未触发发送，尝试点击发送按钮...")
     _click(origin, layout.send_button)
-    if _wait_send_result(hwnd, layout, before_sig):
+    if _wait_send_result(hwnd, layout):
         return True
 
     _clear_editor()
     return False
 
 
-def _wait_send_result(hwnd, layout, before_sig, timeout: float = 1.6) -> bool:
+def _wait_send_result(hwnd, layout, timeout: float = 1.6) -> bool:
     """
     发送后轮询确认：每 0.2s 检查一次输入框是否清空，
     通常 0.2~0.4s 即可确认，比固定等待更快；超时仍未确认才返回 False。
     """
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
-        if _send_succeeded(hwnd, layout, before_sig):
+        if _send_succeeded(hwnd, layout):
             return True
         time.sleep(0.2)
     return False
 
 
-def _send_succeeded(hwnd, layout, before_sig):
+def _send_succeeded(hwnd, layout):
     """
     发送结果判定：输入框已清空即视为发送成功（防止因签名延迟误判而重复发送）。
     """

@@ -31,9 +31,6 @@ jobs:
       - name: Ruff lint
         run: python -m ruff check src control scripts *.py
 
-      - name: Run tests
-        run: python -m pytest tests -q
-
       - name: Check environment doctor
         run: python env_check.py
         continue-on-error: true

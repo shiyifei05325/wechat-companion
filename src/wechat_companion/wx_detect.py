@@ -8,6 +8,7 @@
   * 系统消息（时间分隔条/居中提示）自动识别并跳过；
   * 兜底：两侧头像列（贴图/表情等无气泡内容）。
 """
+import math
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -42,14 +43,20 @@ def _chat_background(img: np.ndarray, layout) -> float:
     return float(np.median(vals.mean(axis=1)))
 
 
-def other_bubble_mask(img: np.ndarray, bg_gray: float) -> np.ndarray:
+def other_bubble_mask(img: np.ndarray, bg_gray: float,
+                      gmask: Optional[np.ndarray] = None) -> np.ndarray:
     """
     对方文本气泡：填充灰度与背景差异明显（白气泡在灰底、灰气泡在白底均可），
     并排除绿色（自己）气泡。
+    gmask: 已算好的绿色气泡掩码，传入以复用，避免每处调用重复计算 green_mask。
+    整数优化：|sum/3 - bg_gray| > 7 等价于 |sum - 3*bg_gray| > 21，用 int32 求和
+    取代 float64 均值，速度更快、内存减半且无浮点误差。
     """
-    gray = img[:, :, :3].mean(axis=2)
-    diff = np.abs(gray - bg_gray)
-    return (diff > 7) & ~green_mask(img)
+    lum = img[:, :, :3].sum(axis=2, dtype=np.int32)
+    hi = int(math.floor(3.0 * bg_gray + 21.0))
+    lo = int(math.ceil(3.0 * bg_gray - 21.0))
+    gm = gmask if gmask is not None else green_mask(img)
+    return ((lum > hi) | (lum < lo)) & ~gm
 
 
 def watch_rect(layout) -> Tuple[int, int, int, int]:
@@ -61,22 +68,24 @@ def watch_rect(layout) -> Tuple[int, int, int, int]:
     return x0, y0 + int((y1 - y0) * 0.45), x1, y1
 
 
-def _grid_signature(gray: np.ndarray, gy: int = 24, gx: int = 8) -> np.ndarray:
+def _grid_signature(lum: np.ndarray, gy: int = 24, gx: int = 8) -> np.ndarray:
     """
-    对单通道灰度图计算网格均值签名（每格均值量化到 //4）。
+    对 2D 亮度图（三通道求和，0..765）计算网格均值签名。
+    用 np.add.reduceat 一次算出 gy*gx 个网格块的总和，取代逐块 Python 循环；
+    每格均值量化到 //4（等价于 sum // (3*面积*4)）。
     供 area_signature / region_signature 复用，保证两者结果一致。
     """
-    h, w = gray.shape
+    h, w = lum.shape
     if h < gy or w < gx:
         return np.zeros(gx * gy, dtype=np.uint8)
     ys = np.linspace(0, h, gy + 1, dtype=int)
     xs = np.linspace(0, w, gx + 1, dtype=int)
-    cells = []
-    for i in range(gy):
-        for j in range(gx):
-            block = gray[ys[i]:ys[i + 1], xs[j]:xs[j + 1]]
-            cells.append(int(block.mean()) if block.size else 0)
-    return (np.array(cells) // 4).astype(np.uint8)
+    # xs[-1]==w、ys[-1]==h，reduceat 的末段恰好累加到末尾，分块边界与旧循环一致
+    col_sums = np.add.reduceat(lum, xs[:-1], axis=1)
+    block_sums = np.add.reduceat(col_sums, ys[:-1], axis=0)  # (gy, gx)
+    areas = np.outer(np.diff(ys), np.diff(xs))               # 每格像素数
+    # 每格均值 = block_sum / (3*area)，再量化到 //4 → block_sum // (12*area)
+    return (block_sums // (12 * areas)).astype(np.uint8).ravel()
 
 
 def area_signature(img: np.ndarray, rect: Tuple[int, int, int, int],
@@ -86,8 +95,8 @@ def area_signature(img: np.ndarray, rect: Tuple[int, int, int, int],
     rect: (x0,y0,x1,y1) 窗口相对坐标
     """
     x0, y0, x1, y1 = rect
-    gray = img[y0:y1, x0:x1, :3].mean(axis=2)
-    return _grid_signature(gray, gy, gx)
+    lum = img[y0:y1, x0:x1, :3].sum(axis=2, dtype=np.int32)
+    return _grid_signature(lum, gy, gx)
 
 
 def region_signature(region_img: np.ndarray, gy: int = 24,
@@ -96,8 +105,8 @@ def region_signature(region_img: np.ndarray, gy: int = 24,
     对“已按 watch 区域裁剪好的画面”直接计算网格签名，
     结果与 area_signature(整窗, watch) 一致，省去整窗拷贝。
     """
-    gray = region_img[:, :, :3].mean(axis=2)
-    return _grid_signature(gray, gy, gx)
+    lum = region_img[:, :, :3].sum(axis=2, dtype=np.int32)
+    return _grid_signature(lum, gy, gx)
 
 
 # --------------------------------------------------------------------------
@@ -134,7 +143,7 @@ def _fill_bands(img: np.ndarray, layout,
     mid_local = mid - x0
     bg_gray = _chat_background(img, layout)
     gfull = green_mask(img)
-    ofull = other_bubble_mask(img, bg_gray)
+    ofull = other_bubble_mask(img, bg_gray, gmask=gfull)
 
     # 半区限定：绿色只在右半区统计，对方只在左半区统计，杜绝跨侧污染
     green = gfull[y0:y1, x0:x1].copy()

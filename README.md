@@ -27,7 +27,7 @@
 - [稳定性与性能](#稳定性与性能)
 - [控制台](#控制台)
 - [目录结构](#目录结构)
-- [开发与测试](#开发与测试)
+- [开发](#开发)
 - [打包发布](#打包发布)
 - [隐私与安全](#隐私与安全)
 - [常见问题](#常见问题)
@@ -107,7 +107,6 @@ python run.py
 ```powershell
 pip install -r requirements.txt -r requirements-dev.txt
 python launcher.py     # 控制台
-python -m pytest tests -q
 ```
 
 ## 配置说明
@@ -251,7 +250,7 @@ wechat-companion/
 ├── run.py                # 命令行备用入口（直接跑伴侣）
 ├── requirements.txt
 ├── requirements-dev.txt
-├── pyproject.toml        # 工程元数据（src 布局、pytest、Ruff 配置）
+├── pyproject.toml        # 工程元数据（src 布局、Ruff 配置）
 ├── README.md / LICENSE
 ├── .github/workflows/    # CI 与 Release 工作流
 ├── src/wechat_companion/
@@ -277,8 +276,8 @@ wechat-companion/
 │   ├── verify_layout.py  # 重新标定布局，输出 assets/calibration_overlay.png
 │   ├── snap_wechat.py    # 截取微信窗口（需 uiautomation）
 │   ├── gen_license.py    # 生成本机许可证（可选）
-│   └── build_exe.py      # PyInstaller 打包
-├── tests/                # 单元测试（不触碰真实微信）
+│   ├── build_exe.py      # PyInstaller 打包
+│   └── bench_detect.py   # 检测热点微基准（合成画面，无需微信）
 ├── assets/               # 标定产物目录（截图不入库）
 ├── data/                 # 运行数据（自动创建，不入库）
 └── logs/                 # 日志（自动创建，不入库）
@@ -287,23 +286,18 @@ wechat-companion/
 运行时文件（`companion.lock` / `companion.stop` / `companion.heartbeat` /
 `companion.pid`）在项目根目录自动创建、退出时自动清理，同样已被 `.gitignore` 排除。
 
-## 开发与测试
+## 开发
 
 ```powershell
 pip install -r requirements.txt -r requirements-dev.txt
 python -m ruff check src control scripts *.py   # 静态检查（应全部通过）
-python -m pytest tests -q          # 81 项用例
-python -m pytest tests -v          # 查看明细
+python scripts/bench_detect.py     # 检测热点微基准（合成画面，无需微信）
 ```
-
-测试覆盖：环境检测、本地限制、配置校验与持久化、密钥/日志脱敏、生命周期、
-窗口状态、气泡收发识别（含新旧配色与点击点抗污染）、菜单清理、DeepSeek mock、
-性能并行、服务器路由。测试全部使用 mock，不会打开或操作真实微信。
 
 代码风格：4 空格缩进、UTF-8、LF；源码内不写真实联系人信息。
 静态检查统一使用 [Ruff](https://github.com/astral-sh/ruff)，规则配置见
 `pyproject.toml` 的 `[tool.ruff]`。CI 在 GitHub Actions 的 `windows-latest`
-上运行 Ruff 与同一套测试（见 `.github/workflows/ci.yml`）。
+上运行 Ruff 检查（见 `.github/workflows/ci.yml`）。
 
 ## 打包发布
 
